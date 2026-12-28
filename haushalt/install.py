@@ -145,6 +145,8 @@ def install(
         if load and run(["launchctl", "bootstrap", target, str(where["plist"])]) != 0:
             raise Failed("Der neue Hintergrunddienst ließ sich nicht starten.")
     except (Failed, OSError) as error:
+        if not load:
+            raise
         raise Failed(f"{error} {_back(where['plist'], previous, target, run)}") from error
     link = {"URL": f"http://127.0.0.1:{port}/#{token}"}
     try:
@@ -177,8 +179,15 @@ def _back(plist: Path, previous: bytes | None, target: str, run: Runner) -> str:
     if previous is None:
         return stopped
     plist.write_bytes(previous)
+    old = _port_of(previous)
+    held = old is not None and not port_is_free(old)  # by another program: ours is stopped
     if run(["launchctl", "bootstrap", target, str(plist)]) != 0:
         return stopped
+    if held:
+        return (
+            "Der bisher installierte Dienst ist wieder eingerichtet, läuft aber erst, sobald "
+            "der Port frei ist."
+        )
     return "Der bisher installierte Dienst läuft wieder."
 
 

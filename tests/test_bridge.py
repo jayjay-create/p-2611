@@ -387,3 +387,16 @@ def test_the_double_click_link_carries_the_secret_of_a_private_file(tmp_path: Pa
     assert len(secret.read_text()) == 64
     installed(tmp_path)  # a second install keeps it, so that open pages still work
     assert plistlib.loads(where["webloc"].read_bytes())["URL"] == url
+
+
+def test_a_port_held_by_another_program_is_not_called_running_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed(tmp_path)
+    said: list[str] = []
+    monkeypatch.setattr(install, "port_is_free", lambda port: False)
+    monkeypatch.setattr(install.time, "sleep", lambda seconds: None)
+    with pytest.raises(install.Failed, match="belegt") as failed:
+        install.install(tmp_path, load=True, access=False, run=lambda _: 0, say=said.append)
+    assert "läuft wieder" not in str(failed.value)
+    assert "sobald der Port frei ist" in str(failed.value)
