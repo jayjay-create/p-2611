@@ -1,0 +1,31 @@
+# Known advisories in packages that semgrep, a development tool, pins to these
+# versions. Nothing of them ships with the program. Take each out once a semgrep
+# release pulls in the fixed version.
+
+[[IgnoredVulns]]
+id = "GHSA-5h93-6whr-6q8j"
+reason = "mcp 1.29.0, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-84m7-p3x7-pcfv"
+reason = "mcp 1.29.0, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-qx49-fqc8-xw99"
+reason = "mcp 1.29.0, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-rwrf-2pqf-9j8j"
+reason = "mcp 1.29.0, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-w4fh-qvv9-3v23"
+reason = "mcp 1.29.0, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-53pm-wgxf-c6qf"
+reason = "wcmatch 8.5.2, pinned by semgrep (development only)"
+
+[[IgnoredVulns]]
+id = "GHSA-5fhc-4v76-7q52"
+reason = "wcmatch 8.5.2, pinned by semgrep (development only)"
