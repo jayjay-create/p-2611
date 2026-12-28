@@ -592,13 +592,13 @@ def test_a_stale_click_counts_nothing_when_the_next_date_is_the_same(world: Worl
     world.fake.tick_item(world.reminder("X")["id"], date(2027, 1, 4))  # one week ahead of due
     world.run()
     assert world.dues("X") == ["2027-01-11"]
-    world.home.tick(ref)
+    world.at("2027-01-05")  # a day later, so that counting twice would move the date
+    world.home.tick(ref)  # the page still shows what it showed before the phone's tick
     assert world.dues("X") == ["2027-01-11"]
     world.run()
     assert world.reminder("X")["title"] == "X bis 11.01."
     world.home.tick(world.item("X").ref)  # the new occurrence itself can be ticked
-    assert world.dues("X") == ["2027-01-11"]
-    assert world.item("X").ref != ref
+    assert world.dues("X") == ["2027-01-12"]
 
 
 # ---- a save that keeps failing
