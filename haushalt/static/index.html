@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Was ansteht</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Was ansteht</h1>
+  <button type="button" id="add">Neuer Eintrag</button>
+</header>
+<div id="problems" role="alert"></div>
+<div id="empty" hidden>
+  <p>Noch ist nichts eingetragen.</p>
+  <button type="button" id="add-first">Ersten Eintrag anlegen</button>
+</div>
+<main id="main" hidden>
+  <ul id="tiles"></ul>
+  <div class="scroll">
+    <div id="planner"></div>
+  </div>
+  <p id="legend">
+    <span class="key maintenance">Wartung</span>
+    <span class="key inspection">Prüftermin</span>
+    <span class="key cancellation">Kündigungsfrist</span>
+    <span class="key soon">dringend (14 Tage oder weniger)</span>
+    <span class="key overdue">überfällig</span>
+  </p>
+  <section id="beyond" hidden>
+    <h2>Später als in zwölf Monaten</h2>
+    <ul></ul>
+  </section>
+</main>
+
+<aside id="panel" hidden aria-labelledby="panel-name">
+  <div id="about">
+    <h2 id="panel-name">Eintrag</h2>
+    <p id="panel-kind"></p>
+    <p id="panel-when"></p>
+  </div>
+  <p id="panel-message" role="alert"></p>
+  <form id="form" novalidate>
+    <label class="only-new">Art
+      <select name="kind">
+        <option value="maintenance">Wartung</option>
+        <option value="inspection">Prüftermin</option>
+        <option value="cancellation">Kündigungsfrist</option>
+      </select>
+      <span class="error" data-field="kind"></span>
+    </label>
+    <label>Name
+      <input name="title" type="text" autocomplete="off">
+      <span class="error" data-field="title"></span>
+    </label>
+    <label class="recurring">Termin
+      <input name="first_due" type="date">
+      <span class="error" data-field="first_due"></span>
+    </label>
+    <label class="contract">Vertragsende
+      <input name="contract_end" type="date">
+      <span class="error" data-field="contract_end"></span>
+    </label>
+    <label>Notiz
+      <textarea name="note" rows="3"></textarea>
+      <span class="error" data-field="note"></span>
+    </label>
+    <fieldset class="recurring">
+      <legend>Wiederholung alle</legend>
+      <input name="every_n" type="text" inputmode="numeric" aria-label="Wiederholung: Anzahl">
+      <select name="every_unit" aria-label="Wiederholung: Einheit"></select>
+      <span class="error" data-field="every"></span>
+    </fieldset>
+    <label class="recurring">Rhythmus
+      <select name="mode">
+        <option value="after_completion">ab der letzten Erledigung</option>
+        <option value="fixed">fester Rhythmus</option>
+      </select>
+      <span class="error" data-field="mode"></span>
+    </label>
+    <fieldset class="contract">
+      <legend>Kündigungsfrist (vor Vertragsende)</legend>
+      <input name="notice_n" type="text" inputmode="numeric" aria-label="Frist: Anzahl">
+      <select name="notice_unit" aria-label="Frist: Einheit"></select>
+      <span class="error" data-field="notice"></span>
+    </fieldset>
+    <fieldset class="contract">
+      <legend>Verlängert sich um (leer: gar nicht)</legend>
+      <input name="renewal_n" type="text" inputmode="numeric" aria-label="Verlängerung: Anzahl">
+      <select name="renewal_unit" aria-label="Verlängerung: Einheit"></select>
+      <span class="error" data-field="renewal"></span>
+    </fieldset>
+    <label>Erinnern ab (Tage vorher)
+      <input name="lead_days" type="text" inputmode="numeric">
+      <span class="error" data-field="lead_days"></span>
+    </label>
+    <p id="preview" aria-live="polite"></p>
+    <div class="buttons">
+      <button type="button" id="tick">Abhaken</button>
+      <button type="submit" id="save">Speichern</button>
+      <button type="button" id="cancel">Gekündigt</button>
+      <button type="button" id="delete">Löschen</button>
+      <button type="button" id="close">Schließen</button>
+    </div>
+  </form>
+</aside>
+<script src="/app.js"></script>
+</body>
+</html>

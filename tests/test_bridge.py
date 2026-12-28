@@ -1,0 +1,297 @@
+"""The seam `Bridge.call`: what is foreign stays as it is."""
+
+import ast
+import contextlib
+import json
+import random
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from world import World, cancellation, inspection, maintenance
+
+from haushalt import install
+from haushalt.drafts import Draft
+from haushalt.household import Unknown
+
+PACKAGE = Path(__file__).parent.parent / "haushalt"
+
+
+class Foreign:
+    """Reminders that are not the tool's, planted and then compared."""
+
+    def __init__(self, world: World) -> None:
+        self.world = world
+        fake = world.fake
+        self.other = fake.add_list("Einkauf")
+        self.same_name = fake.add_list("Haushalt")  # a list of the person's with our name
+        self.ids = {
+            fake.add_item(self.other, title="Milch"),
+            fake.add_item(self.same_name, title="Heizung bis 01.03."),
+        }
+        self.copied: set[str] = set()
+
+    def plant(self) -> None:
+        """An unmarked item and one with an unknown marker in our list, and copies of our
+        markers in another."""
+        ours = self.own_list()
+        fake = self.world.fake
+        self.ids.add(fake.add_item(ours, title="Heizung bis 01.03.", notes="von Hand"))
+        self.ids.add(fake.add_item(ours, title="fremd", url="haushalt-tool://r/r_0000000000000000"))
+        self.copy_marker()
+
+    def copy_marker(self) -> None:
+        for item in self.world.fake.lists()[self.own_list()]["items"].values():
+            if item["url"] and item["url"] not in self.copied:
+                self.copied.add(item["url"])
+                self.ids.add(self.world.fake.add_item(self.other, **item))
+
+    def own_list(self) -> str:
+        found: str = json.loads(self.world.data.read_bytes())["list"]["id"]
+        return found
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            item_id: (list_id, item)
+            for list_id, found in self.world.fake.lists().items()
+            for item_id, item in found["items"].items()
+            if item_id in self.ids
+        }
+
+
+class Flaky:
+    """The bridge of a process that now and then dies at a write."""
+
+    def __init__(self, world: World, chance: random.Random) -> None:
+        self.world = world
+        self.chance = chance
+
+    def call(self, request: dict[str, Any]) -> dict[str, Any]:
+        if request["op"] in ("save", "remove") and self.chance.random() < 0.1:
+            if self.chance.random() < 0.5:
+                self.world.fake.call(request)
+            raise Crash
+        return self.world.fake.call(request)
+
+
+class Crash(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_no_sequence_touches_a_foreign_reminder(tmp_path: Path, seed: int) -> None:
+    chance = random.Random(seed)
+    world = World(tmp_path)
+    foreign = Foreign(world)
+    world.restart(Flaky(world, chance))
+    drafts: list[Callable[..., Draft]] = [maintenance, inspection, cancellation]
+
+    def run() -> None:
+        try:
+            world.run()
+        except Crash:
+            world.restart(Flaky(world, chance))
+
+    while not (world.data.exists() and json.loads(world.data.read_bytes())["list"]["id"]):
+        run()
+    foreign.plant()
+    before = foreign.snapshot()
+
+    def step() -> None:
+        items = world.items()
+        own = [r for r in world.reminders() if r["id"] not in foreign.ids]
+        action = chance.choice(
+            [
+                "add",
+                "add",
+                "change",
+                "tick",
+                "phone",
+                "swipe",
+                "cancel",
+                "delete",
+                "access",
+                "copy",
+                "run",
+                "run",
+                "later",
+                "later",
+            ]
+        )
+        if action == "add":
+            day = world.today + timedelta(days=chance.randint(-30, 60))
+            make = chance.choice(drafts)
+            if make is cancellation:
+                end = day + timedelta(days=100)
+                world.home.add(cancellation(f"E{chance.randint(0, 3)}", end.isoformat()))
+            else:
+                world.home.add(make(f"E{chance.randint(0, 3)}", day.isoformat()))
+        elif action == "change" and items:
+            entry = chance.choice(items).ref.entry
+            draft = world.home.entry(entry)
+            world.home.change(entry, replace(draft, title=f"E{chance.randint(0, 3)} neu"))
+        elif action == "tick" and items:
+            world.home.tick(chance.choice(items).ref)
+        elif action == "phone" and own:
+            world.fake.tick_item(chance.choice(own)["id"], world.today)
+        elif action == "swipe" and own:
+            world.fake.delete_item(chance.choice(own)["id"])
+        elif action == "cancel":
+            contracts = [i for i in items if "cancel" in i.can]
+            if contracts:
+                world.home.cancel(chance.choice(contracts).ref.entry)
+        elif action == "delete" and items:
+            world.home.delete(chance.choice(items).ref.entry)
+        elif action == "access":
+            world.fake.set_access(chance.random() < 0.5)
+        elif action == "copy":
+            world.fake.set_access(True)
+            foreign.copy_marker()
+            before.update(foreign.snapshot())
+        elif action == "run":
+            run()
+        elif action == "later":
+            world.clock.current += timedelta(days=chance.randint(1, 20))
+            run()
+
+    for _ in range(150):
+        with contextlib.suppress(Unknown):
+            step()
+        world.fake.set_access(world.fake.call({"op": "request_access"})["ok"])
+        assert foreign.snapshot() == before
+
+
+def test_a_list_is_never_adopted_and_a_lost_one_is_replaced(world: World) -> None:
+    theirs = world.fake.add_list("Haushalt")
+    world.home.add(maintenance("X", "2027-01-08"))
+    world.run()
+    ours = json.loads(world.data.read_bytes())["list"]["id"]
+    assert ours != theirs
+    marked = world.reminder("X")
+    world.fake.move_item(marked.pop("id"), theirs)  # their list now holds one of our markers
+    world.fake.delete_list(ours)
+    for _ in range(3):
+        world.run()
+    new = json.loads(world.data.read_bytes())["list"]["id"]
+    assert new not in (ours, theirs)
+    assert list(world.fake.lists()[theirs]["items"].values()) == [marked]
+    titles = [i["title"] for i in world.fake.lists()[new]["items"].values()]
+    assert "X bis 08.01." in titles
+
+
+def test_of_two_items_with_one_marker_neither_is_changed(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08"))
+    world.run()
+    original = world.reminder("X")
+    original.pop("id")
+    ours = json.loads(world.data.read_bytes())["list"]["id"]
+    world.fake.add_item(ours, **{**original, "title": "Kopie"})
+
+    def both() -> list[dict[str, Any]]:
+        items = world.fake.lists()[ours]["items"].values()
+        return sorted((i for i in items if i["url"] == original["url"]), key=lambda i: i["title"])
+
+    before = both()
+    assert len(before) == 2
+    world.run("2027-01-07")
+    assert both() == before
+    assert world.problems() == ["duplicate"]
+    world.home.delete(world.entry_id("X"))
+    world.run()
+    assert both() == before
+
+
+def test_a_completed_one_of_two_counts_as_a_tick(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08", every=(1, "months")))
+    world.run()
+    copy = world.reminder("X")
+    copy.pop("id")
+    ours = json.loads(world.data.read_bytes())["list"]["id"]
+    copy_id = world.fake.add_item(ours, **copy)
+    world.fake.tick_item(copy_id, date(2027, 1, 5))
+    world.run("2027-01-06")
+    assert world.dues("X") == ["2027-02-05"]
+
+
+def test_deleting_an_entry_removes_exactly_its_own_reminders(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08", every=(1, "weeks")))
+    world.home.add(maintenance("Y", "2027-01-08"))
+    world.run()
+    world.tick("X")  # a completed reminder of X and an open one
+    world.run()
+    everything = world.reminders() + world.reminders(done=True)
+    theirs = [r for r in everything if not r["title"].startswith("X ")]
+    assert len(everything) - len(theirs) == 2
+    world.home.delete(world.entry_id("X"))
+    world.run()
+    left = world.reminders() + world.reminders(done=True)
+    assert sorted(r["id"] for r in left) == sorted(r["id"] for r in theirs)
+
+
+def test_an_own_reminder_deleted_without_a_tick_returns_after_two_runs(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08"))
+    world.run()
+    world.fake.delete_item(world.reminder("X")["id"])
+
+    def there() -> int:
+        return len([r for r in world.reminders() if r["title"].startswith("X")])
+
+    world.run()
+    assert there() == 0
+    world.run()
+    assert there() == 1
+    assert world.dues("X") == ["2027-01-08"]
+
+
+def test_the_url_field_may_be_lost_the_notes_line_still_marks(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08"))
+    world.run()
+    reminder = world.reminder("X")
+    world.fake.edit_item(reminder["id"], url="")
+    world.fake.tick_item(reminder["id"], date(2027, 1, 4))
+    world.run()
+    assert world.dues("X") == ["2028-01-04"]
+
+
+def imports_of(path: Path) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            found.add((node.module or "").split(".")[0])
+    return found
+
+
+def test_only_the_eventkit_bridge_starts_the_helper(tmp_path: Path) -> None:
+    starters = {
+        path.name
+        for path in PACKAGE.rglob("*.py")
+        if imports_of(path) & {"subprocess", "multiprocessing", "pty"}
+    }
+    # The installer runs the compiler and launchctl; below, what it runs.
+    assert starters == {"bridge_eventkit.py", "install.py"}
+
+    commands: list[list[str]] = []
+    asked: list[dict[str, Any]] = []
+
+    class Recorded:
+        def __init__(self, helper: Path) -> None:
+            pass
+
+        def call(self, request: dict[str, Any]) -> dict[str, Any]:
+            asked.append(request)
+            return {"ok": True}
+
+    def record(command: list[str]) -> int:
+        commands.append(command)
+        return 0
+
+    install.install(tmp_path, load=False, run=record, bridge=Recorded, say=lambda _: None)
+    helper = str(install.paths(tmp_path)["helper"])
+    assert [c[0] for c in commands] == ["swiftc", "codesign"]
+    assert helper not in [c[0] for c in commands]
+    assert asked == [{"op": "request_access"}]

@@ -1,0 +1,456 @@
+:root {
+  --page: #161b22;
+  --text: #d5dbe3;
+  --secondary: #8f9bab;
+  --entry: #262e3a;
+  --tile: #202732;
+  --row-line: #2c3542;
+  --day-line: #222a35;
+  --maintenance: #5f9e8f;
+  --inspection: #8a93c9;
+  --cancellation: #a87f9f;
+  --soon: #f2b33d;
+  --soon-text: #1b1405;
+  --overdue: #e5484d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Several elements below set a display of their own, which would undo `hidden`. */
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: `hidden` must win */
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  padding: 20px;
+  background: var(--page);
+  color: var(--text);
+  font:
+    15px "Avenir Next",
+    Avenir,
+    sans-serif;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  border-radius: 0;
+}
+
+button {
+  cursor: pointer;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+h1 {
+  font-size: 30px;
+  margin: 0;
+}
+
+#add,
+#add-first {
+  background: var(--entry);
+  color: var(--text);
+  border: 1px solid var(--row-line);
+  padding: 8px 16px;
+}
+
+#problems p {
+  border: 1px solid var(--overdue);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+#empty {
+  text-align: center;
+  margin-top: 80px;
+}
+
+/* ---- tiles */
+
+#tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+}
+
+.tile {
+  width: 100%;
+  height: 100%;
+  display: block;
+  text-align: left;
+  padding: 12px 14px;
+  background: var(--tile);
+  color: var(--text);
+  border: 0;
+  border-left: 4px solid;
+  overflow-wrap: anywhere;
+}
+
+.tile .count {
+  display: block;
+  font-size: 24px;
+}
+
+.tile .name {
+  display: block;
+}
+
+.maintenance {
+  border-color: var(--maintenance);
+}
+
+.inspection {
+  border-color: var(--inspection);
+}
+
+.cancellation {
+  border-color: var(--cancellation);
+}
+
+.tile.soon {
+  background: var(--soon);
+  color: var(--soon-text);
+}
+
+.tile.overdue {
+  background: var(--overdue);
+  color: #fff;
+}
+
+/* ---- planner */
+
+.scroll {
+  overflow-x: auto;
+}
+
+#planner {
+  min-width: 1110px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 110px minmax(960px, 1fr) 40px;
+  border-bottom: 1px solid var(--row-line);
+}
+
+.row .label {
+  padding-top: 5px;
+  font-size: 13px;
+}
+
+.days {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(31, minmax(0, 1fr));
+  grid-auto-rows: 28px;
+  row-gap: 2px;
+  min-height: 34px;
+  padding: 3px 0;
+  background: repeating-linear-gradient(
+    to right,
+    var(--day-line) 0 1px,
+    transparent 1px calc(100% / 31)
+  );
+}
+
+.head .days {
+  min-height: 24px;
+  grid-auto-rows: 18px;
+  background: none;
+  color: var(--secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.total {
+  text-align: right;
+  padding-top: 5px;
+  color: var(--secondary);
+}
+
+.total.many {
+  color: #fff;
+  font-weight: bold;
+}
+
+.today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fff;
+  pointer-events: none;
+}
+
+/* An entry marks its one day; the name stands beside it, without a bar. */
+.days .entry {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 28px;
+  text-align: left;
+}
+
+.days .entry.flip {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.entry .day {
+  flex: 0 0 calc(100% / 6);
+  height: 28px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: bold;
+  background: var(--entry);
+  border-bottom: 3px solid;
+  border-color: inherit;
+  line-height: 25px;
+}
+
+.entry .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.entry.maintenance .day {
+  border-color: var(--maintenance);
+}
+
+.entry.inspection .day {
+  border-color: var(--inspection);
+}
+
+.entry.cancellation .day {
+  border-color: var(--cancellation);
+}
+
+.entry.soon .day {
+  background: var(--soon);
+  color: var(--soon-text);
+}
+
+.entry.soon .name {
+  color: var(--soon);
+}
+
+.entry.overdue .day {
+  background: var(--overdue);
+  color: #fff;
+}
+
+.entry.overdue .name {
+  color: #ff7a7e;
+}
+
+#legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+
+.key::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  background: currentcolor;
+}
+
+.key.maintenance::before {
+  background: var(--maintenance);
+}
+
+.key.inspection::before {
+  background: var(--inspection);
+}
+
+.key.cancellation::before {
+  background: var(--cancellation);
+}
+
+.key.soon::before {
+  background: var(--soon);
+}
+
+.key.overdue::before {
+  background: var(--overdue);
+}
+
+#beyond ul {
+  list-style: none;
+  padding: 0;
+}
+
+#beyond .entry {
+  background: var(--entry);
+  color: var(--text);
+  border: 0;
+  border-left: 4px solid;
+  padding: 6px 12px;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+#beyond .entry.maintenance {
+  border-color: var(--maintenance);
+}
+
+#beyond .entry.inspection {
+  border-color: var(--inspection);
+}
+
+#beyond .entry.cancellation {
+  border-color: var(--cancellation);
+}
+
+/* ---- panel */
+
+#panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  width: 330px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  background: #fff;
+  color: #1c2129;
+  border: 4px solid #8f9bab;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 50%);
+  overflow-wrap: anywhere;
+}
+
+#panel.maintenance {
+  border-color: var(--maintenance);
+}
+
+#panel.inspection {
+  border-color: var(--inspection);
+}
+
+#panel.cancellation {
+  border-color: var(--cancellation);
+}
+
+#panel.soon {
+  border-color: var(--soon);
+}
+
+#panel.overdue {
+  border-color: var(--overdue);
+}
+
+#about h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+#about p {
+  margin: 2px 0;
+}
+
+label,
+fieldset {
+  display: block;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+
+legend {
+  padding: 0;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #8f9bab;
+  background: #fff;
+  color: inherit;
+  font-size: 15px;
+}
+
+fieldset input {
+  width: 35%;
+}
+
+fieldset select {
+  width: 62%;
+  float: right;
+}
+
+.error,
+#panel-message {
+  display: block;
+  clear: both;
+  color: #b4151a;
+}
+
+.error:empty,
+#panel-message:empty,
+#preview:empty {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.buttons button {
+  padding: 5px 12px;
+  border: 1px solid #5b6675;
+  background: #eef1f5;
+  color: inherit;
+}
+
+.buttons button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+@media (max-width: 899px) {
+  body {
+    padding: 12px;
+  }
+
+  #tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
