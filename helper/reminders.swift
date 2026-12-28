@@ -38,6 +38,7 @@ func ensureAccess() throws {
         let answered = DispatchSemaphore(value: 0)
         store.requestFullAccessToReminders { _, _ in answered.signal() }
         answered.wait()
+        store.reset()  // else the lists stay unseen, and a second list would be made
     }
     guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
         throw Failure("no_access")

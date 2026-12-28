@@ -166,7 +166,7 @@ class Backup:
     def copy(self, content: bytes) -> None:
         """Raises `OSError` where the copy cannot be made."""
         if not self.root.is_dir():
-            raise FileNotFoundError(f"no iCloud Drive at {self.root}")
+            raise FileNotFoundError(f"iCloud Drive fehlt: {self.root}")
         if content == self._copied and self.path.exists():
             return
         self.path.parent.mkdir(exist_ok=True)

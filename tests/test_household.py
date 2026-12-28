@@ -458,6 +458,7 @@ def test_a_missing_icloud_drive_is_shown_and_not_created(world: World, tmp_path:
     world.home.add(maintenance())
     world.run()
     assert world.problems() == ["copy_failed"]
+    assert "iCloud Drive fehlt" in world.home.wall().problems[0].text
     assert not world.icloud.exists()
     world.icloud.mkdir()
     world.run()
