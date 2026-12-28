@@ -11,6 +11,7 @@ import pytest
 from world import World, cancellation, inspection, maintenance
 
 from haushalt.drafts import Draft, Invalid, Maintenance, Period
+from haushalt.store import DataError
 
 # ---- repeats
 
@@ -409,7 +410,7 @@ def test_an_unreadable_data_file_is_reported_and_left_as_it_is(
 ) -> None:
     world.home.add(maintenance())
     world.run()
-    copy = (world.icloud / "haushalt" / "data.json").read_bytes()
+    copy = world.copy()
     reminders = world.fake.lists()
     world.data.write_bytes(content)
     world.restart()
@@ -419,20 +420,20 @@ def test_an_unreadable_data_file_is_reported_and_left_as_it_is(
     with pytest.raises(Exception, match="beschädigt"):
         world.home.add(maintenance("Neu"))
     assert world.data.read_bytes() == content
-    assert (world.icloud / "haushalt" / "data.json").read_bytes() == copy
+    assert world.copy() == copy
     assert world.fake.lists() == reminders
 
 
 def test_a_lost_data_file_is_not_replaced_by_an_empty_one_over_its_copy(world: World) -> None:
     world.home.add(maintenance())
     world.run()
-    copy = (world.icloud / "haushalt" / "data.json").read_bytes()
+    copy = world.copy()
     world.data.unlink()
     world.restart()
     world.run()
     assert world.problems() == ["data_unreadable"]
     assert not world.data.exists()
-    assert (world.icloud / "haushalt" / "data.json").read_bytes() == copy
+    assert world.copy() == copy
 
 
 def test_a_ticked_occurrence_keeps_no_date_in_the_ledger(world: World) -> None:
@@ -453,7 +454,7 @@ def test_a_ticked_occurrence_keeps_no_date_in_the_ledger(world: World) -> None:
 
 
 def copied(world: World) -> Any:
-    return json.loads((world.icloud / "haushalt" / "data.json").read_bytes())
+    return json.loads(world.copy())
 
 
 def test_the_data_is_copied_after_a_change(world: World) -> None:
@@ -500,8 +501,8 @@ def test_the_wall_tones_and_places_entries(world: World) -> None:
     world.home.add(maintenance("fern", "2028-01-01"))
     wall = world.home.wall()
     assert [m.label for m in wall.months][::11] == ["Januar 2027", "Dezember 2027"]
+    assert [(i.title, i.tone) for i in wall.earlier] == [("alt", "overdue")]
     assert [(i.title, i.tone) for i in wall.months[0].items] == [
-        ("alt", "overdue"),
         ("bald", "soon"),
         ("dann", "later"),
     ]
@@ -519,3 +520,150 @@ def test_a_period_in_days_and_weeks(world: World) -> None:
     world.home.change(entry, replace(draft, every=Period(2, "weeks")))
     world.tick("X")
     assert world.dues("X") == ["2027-01-18"]
+
+
+# ---- the copy of another Mac or an earlier install
+
+THEIRS = b'{"from": "the old Mac"}'
+
+
+def plant(world: World, name: str = "data.json") -> None:
+    folder = world.icloud / "haushalt"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_bytes(THEIRS)
+
+
+def test_a_copy_that_appears_after_the_first_run_is_never_overwritten(world: World) -> None:
+    world.home.add(maintenance("X"))
+    world.run()
+    for name in ("data.json", *world.copies()):
+        plant(world, name)  # as iCloud delivers it late, also over the tool's own file
+    planted = world.copies()
+    world.home.add(maintenance("Y"))
+    world.run()
+    world.restart()
+    world.run()
+    assert {name: world.copies().get(name) for name in planted} == planted
+    assert "copy_held" in world.problems()
+    assert "nicht geschrieben" in " ".join(p.text for p in world.home.wall().problems)
+
+
+def test_a_fresh_start_puts_no_empty_data_into_icloud(world: World) -> None:
+    world.run()
+    assert world.copies() == {}
+    world.home.add(maintenance("X"))
+    world.run()
+    assert len(world.copies()) == 1
+    world.home.delete(world.entry_id("X"))  # emptied on purpose: that is copied
+    world.run()
+    assert [json.loads(c)["entries"] for c in world.copies().values()] == [{}]
+
+
+def test_an_old_copy_arriving_at_an_empty_tool_is_pointed_out(world: World) -> None:
+    world.run()  # installed before iCloud had synced
+    plant(world)
+    world.run()
+    assert world.problems() == ["copy_found"]
+    assert str(world.icloud / "haushalt") in world.home.wall().problems[0].text
+    world.home.add(maintenance("X"))
+    world.run()
+    assert world.problems() == []
+    assert world.copies()["data.json"] == THEIRS
+
+
+def test_the_tool_goes_on_writing_its_own_copy_after_a_restart(world: World) -> None:
+    world.home.add(maintenance("X"))
+    world.run()
+    name = list(world.copies())
+    world.restart()
+    world.home.add(maintenance("Y"))
+    world.run()
+    assert list(world.copies()) == name and world.problems() == []
+    assert b'"Y"' in world.copies()[name[0]]
+
+
+# ---- the same date twice
+
+
+def test_a_stale_click_counts_nothing_when_the_next_date_is_the_same(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-11", every=(1, "weeks")))
+    world.run()
+    ref = world.item("X").ref
+    world.fake.tick_item(world.reminder("X")["id"], date(2027, 1, 4))  # one week ahead of due
+    world.run()
+    assert world.dues("X") == ["2027-01-11"]
+    world.home.tick(ref)
+    assert world.dues("X") == ["2027-01-11"]
+    world.run()
+    assert world.reminder("X")["title"] == "X bis 11.01."
+    world.home.tick(world.item("X").ref)  # the new occurrence itself can be ticked
+    assert world.dues("X") == ["2027-01-11"]
+    assert world.item("X").ref != ref
+
+
+# ---- a save that keeps failing
+
+
+class NoSaving:
+    def __init__(self, world: World) -> None:
+        self.world = world
+        self.attempts = 0
+
+    def call(self, request: dict[str, Any]) -> dict[str, Any]:
+        if request["op"] == "save":
+            self.attempts += 1
+            return {"ok": False, "error": "failed", "message": "disk full"}
+        return self.world.fake.call(request)
+
+
+def test_a_save_that_keeps_failing_is_retried_and_shown_every_run(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08"))
+    bridge = NoSaving(world)
+    world.restart(bridge)
+    for round_ in range(1, 5):
+        world.run()
+        assert world.problems() == ["reminders_failed"], round_
+        assert bridge.attempts == 2 * round_, round_  # the entry and the heartbeat
+    world.restart()
+    world.run()
+    assert world.problems() == []
+    assert world.reminder("X")
+
+
+# ---- what is refused, and only for this
+
+
+def test_a_file_of_another_schema_is_refused_however_complete(world: World) -> None:
+    world.home.add(maintenance())
+    content = world.data.read_bytes().replace(b'"schema": 1', b'"schema": 2')
+    assert content != world.data.read_bytes()
+    world.data.write_bytes(content)
+    assert world.problems() == ["data_unreadable"]
+    world.run()
+    assert world.data.read_bytes() == content
+
+
+def test_with_the_data_file_lost_a_page_write_makes_no_new_one(world: World) -> None:
+    world.home.add(maintenance())
+    world.run()
+    copy = world.copy()
+    world.data.unlink()
+    with pytest.raises(DataError, match="Kopie"):
+        world.home.add(maintenance("Neu"))
+    assert not world.data.exists()
+    assert world.copy() == copy
+
+
+def test_the_monthly_reminder_names_the_three_nearest(world: World) -> None:
+    for title, due in [
+        ("Mai", "2027-05-01"),
+        ("Februar", "2027-02-01"),
+        ("Juni", "2027-06-01"),
+        ("April", "2027-04-01"),
+        ("März", "2027-03-01"),
+    ]:
+        world.home.add(maintenance(title, due))
+    world.run()
+    assert [r["title"] for r in world.heartbeats()] == [
+        "Haushalt läuft. Als Nächstes: Februar (01.02.), März (01.03.), April (01.04.)"
+    ]

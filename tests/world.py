@@ -32,7 +32,10 @@ class World:
     def restart(self, bridge: Bridge | None = None) -> Household:
         """The process as it starts anew: only the files and Reminders remain."""
         self.home = Household(
-            Store(self.data), OwnList(bridge or self.fake), Backup(self.icloud), self.clock
+            Store(self.data),
+            OwnList(bridge or self.fake),
+            Backup(self.icloud, self.data.parent),
+            self.clock,
         )
         return self.home
 
@@ -55,7 +58,7 @@ class World:
 
     def items(self) -> list[Item]:
         wall = self.home.wall()
-        return [item for month in wall.months for item in month.items] + wall.beyond
+        return wall.earlier + [i for month in wall.months for i in month.items] + wall.beyond
 
     def item(self, title: str) -> Item:
         found = [item for item in self.items() if item.title == title]
@@ -88,6 +91,15 @@ class World:
 
     def heartbeats(self, *, done: bool = False) -> list[dict[str, Any]]:
         return [r for r in self.reminders(done=done) if r["title"].startswith("Haushalt läuft")]
+
+    def copies(self) -> dict[str, bytes]:
+        """Every file below iCloud Drive."""
+        return {p.name: p.read_bytes() for p in self.icloud.glob("haushalt/*") if p.is_file()}
+
+    def copy(self) -> bytes:
+        """The one copy this install has made."""
+        (content,) = self.copies().values()
+        return content
 
     def problems(self) -> list[str]:
         return [problem.code for problem in self.home.wall().problems]

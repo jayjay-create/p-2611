@@ -63,6 +63,8 @@ class Cancellation:
     renewal: Period | None
     lead_days: int = LEAD_DAYS["cancellation"]
     kind: str = "cancellation"
+    ticked: str | None = None  # the term the latest tick decided; only read
+    reopen: bool = False  # with "change": take that tick back
 
 
 Draft = Maintenance | Inspection | Cancellation
@@ -83,7 +85,13 @@ def check(draft: Draft) -> Draft:
         if draft.renewal is not None:
             _period("renewal", draft.renewal, least=1)
         return Cancellation(
-            title, note, draft.contract_end, draft.notice, draft.renewal, draft.lead_days
+            title,
+            note,
+            draft.contract_end,
+            draft.notice,
+            draft.renewal,
+            draft.lead_days,
+            reopen=draft.reopen,
         )
 
     _date("first_due", draft.first_due)
@@ -115,6 +123,7 @@ def parse(raw: object) -> Draft:
             _parse_period("notice", raw.get("notice")),
             None if renewal is None else _parse_period("renewal", renewal),
             lead,
+            reopen=raw.get("reopen") is True,
         )
     else:
         cls = Maintenance if kind == "maintenance" else Inspection
@@ -140,6 +149,7 @@ def to_json(draft: Draft) -> dict[str, object]:
         out["contract_end"] = draft.contract_end.isoformat()
         out["notice"] = _period_json(draft.notice)
         out["renewal"] = None if draft.renewal is None else _period_json(draft.renewal)
+        out["ticked"] = draft.ticked
     else:
         out["first_due"] = draft.first_due.isoformat()
         out["every"] = _period_json(draft.every)

@@ -64,7 +64,7 @@ def missed_terms(contract: Contract, today: date) -> list[Missed]:
 def occurrences(entry_id: str, entry: Entry, today: date) -> list[Occurrence]:
     """What is open of an entry."""
     if isinstance(entry, Recurring):
-        return [Occurrence(entry_id, entry.due.isoformat(), entry.due)]
+        return [Occurrence(entry_id, recurring_key(entry), entry.due)]
     if entry.ended:
         return []
     found = [
@@ -77,6 +77,10 @@ def occurrences(entry_id: str, entry: Entry, today: date) -> list[Occurrence]:
     return found
 
 
+def recurring_key(entry: Recurring) -> str:
+    return f"{entry.due.isoformat()}/{entry.ticks}"
+
+
 def fixed_date(entry: Recurring, k: int) -> date:
     return dates.add(entry.anchor, k * entry.every.n, entry.every.unit)
 
@@ -84,7 +88,7 @@ def fixed_date(entry: Recurring, k: int) -> date:
 def settle(entry: Entry, key: str, done_on: date, today: date) -> bool:
     """Ticks the occurrence `key`. A stale or repeated tick changes nothing."""
     if isinstance(entry, Recurring):
-        if key != entry.due.isoformat():
+        if key != recurring_key(entry):
             return False
         if entry.mode == "after_completion":
             entry.due = dates.add(done_on, entry.every.n, entry.every.unit)
@@ -95,6 +99,7 @@ def settle(entry: Entry, key: str, done_on: date, today: date) -> bool:
                 k += 1
             entry.due = fixed_date(entry, k)
         entry.last_done = done_on
+        entry.ticks += 1
         return True
     if key not in [o.key for o in occurrences("", entry, today)]:
         return False
@@ -175,11 +180,11 @@ def plan(data: Data, seen: dict[str, Seen], now: datetime, new_rid: Callable[[],
 
         if record.state == "open":
             if item is None:
-                # Deleted without a tick, or not created: again after two runs.
+                # Deleted without a tick: made again after two runs. One whose saving is
+                # still outstanding is marked already, and is tried at once.
                 if record.missing_since is None:
                     record.missing_since = now
                     continue
-                record.missing_since = None
                 ops.append(Create(rid, _content(data, wanted, rid, now)))
                 continue
             record.missing_since = None
@@ -205,12 +210,12 @@ def plan(data: Data, seen: dict[str, Seen], now: datetime, new_rid: Callable[[],
         if today < start - CREATE_AHEAD:
             continue
         rid = new_rid()
-        data.reminders[rid] = Record(entry_id, key, "open")
+        data.reminders[rid] = Record(entry_id, key, "open", missing_since=now)
         ops.append(Create(rid, _content(data, wanted, rid, now)))
 
     if not beating:
         rid = new_rid()
-        data.reminders[rid] = Record(None, month, "open")
+        data.reminders[rid] = Record(None, month, "open", missing_since=now)
         ops.append(Create(rid, _content(data, {}, rid, now)))
     return ops
 

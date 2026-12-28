@@ -1,7 +1,10 @@
 """The stored data, its one file and the copy of it in iCloud Drive."""
 
+import hashlib
 import json
 import os
+import re
+import secrets
 import tempfile
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -19,6 +22,10 @@ class DataError(Exception):
     """The data cannot be read. The message is German and meant for the page."""
 
 
+class CopyHeld(Exception):
+    """The copy's file holds something this install did not write; it stays."""
+
+
 @dataclass
 class Recurring:
     """A maintenance job or an inspection date."""
@@ -32,6 +39,7 @@ class Recurring:
     anchor: date
     due: date
     last_done: date | None = None
+    ticks: int = 0  # tells one occurrence from the next where both fall on the same date
 
 
 @dataclass(frozen=True)
@@ -68,6 +76,7 @@ class Record:
     entry: str | None  # None: the monthly heartbeat
     key: str | None  # the occurrence; None once it is ticked
     state: str
+    # Set while its reminder is not there: still to be saved, or gone since then.
     missing_since: datetime | None = None
 
 
@@ -153,25 +162,68 @@ class Store:
 
 
 class Backup:
-    """The copy below the iCloud Drive folder `root`, which is never created."""
+    """The copy below the iCloud Drive folder `root`, which is never created.
 
-    def __init__(self, root: Path) -> None:
+    Each install writes a file named after itself, so that the copy of another Mac or of an
+    earlier install is never written to, also while iCloud has not yet brought it here.
+    `local` is the data directory, which keeps that name and what was last written.
+    """
+
+    def __init__(self, root: Path, local: Path) -> None:
         self.root = root
-        self.path = root / "haushalt" / "data.json"
-        self._copied: bytes | None = None
+        self.folder = root / "haushalt"
+        self._name = local / "install-id"
+        self._written = local / "copied"
 
     def exists(self) -> bool:
-        return self.path.exists()
+        return any(self.folder.glob("data*.json"))
 
-    def copy(self, content: bytes) -> None:
-        """Raises `OSError` where the copy cannot be made."""
+    def others(self) -> bool:
+        """Whether there is a copy that another install made."""
+        return any(path != self._path() for path in self.folder.glob("data*.json"))
+
+    def copy(self, content: bytes, *, empty: bool) -> None:
+        """Raises `OSError` where the copy cannot be made, `CopyHeld` where it must not."""
         if not self.root.is_dir():
             raise FileNotFoundError(f"iCloud Drive fehlt: {self.root}")
-        if content == self._copied and self.path.exists():
-            return
-        self.path.parent.mkdir(exist_ok=True)
-        write_atomically(self.path, content)
-        self._copied = content
+        written = self._written.read_text().split() if self._written.exists() else []
+        if empty and not written:
+            return  # nothing was ever entered here: there is nothing worth copying
+        path = self._path()
+        try:
+            current = path.read_bytes()
+        except FileNotFoundError:
+            current = None
+        if current is not None and current != content and _digest(current) not in written:
+            raise CopyHeld(str(path))
+        if current != content:
+            # Noted before writing, old and new, so that a crash in between holds nothing back.
+            before = [] if current is None else [_digest(current)]
+            write_atomically(self._written, "\n".join([_digest(content), *before]).encode())
+            self.folder.mkdir(exist_ok=True)
+            write_atomically(path, content)
+        write_atomically(self._written, _digest(content).encode())
+
+    def _path(self) -> Path:
+        return self.folder / f"data-{secret(self._name, 4)}.json"
+
+
+def _digest(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def secret(path: Path, length: int = 32) -> str:
+    """The random text in `path`, which only its owner can read; made where there is none."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.parent.chmod(0o700)
+    if path.exists():
+        found = path.read_text("ascii", errors="replace")
+        if re.fullmatch(f"[0-9a-f]{{{2 * length}}}", found):
+            path.chmod(0o600)
+            return found
+    made = secrets.token_hex(length)
+    write_atomically(path, made.encode("ascii"))  # a temporary file is made with mode 0600
+    return made
 
 
 def write_atomically(path: Path, content: bytes) -> None:
@@ -216,6 +268,7 @@ def _entry_json(entry: Entry) -> dict[str, Any]:
             "anchor": entry.anchor.isoformat(),
             "due": entry.due.isoformat(),
             "last_done": entry.last_done and entry.last_done.isoformat(),
+            "ticks": entry.ticks,
         }
     return out
 
@@ -254,6 +307,7 @@ def _entry(raw: Any) -> Entry:
         anchor=date.fromisoformat(raw["anchor"]),
         due=date.fromisoformat(raw["due"]),
         last_done=None if last_done is None else date.fromisoformat(last_done),
+        ticks=_int(raw["ticks"]),
     )
 
 

@@ -3,6 +3,7 @@
 import ast
 import contextlib
 import json
+import plistlib
 import random
 from collections.abc import Callable
 from dataclasses import replace
@@ -309,3 +310,80 @@ def test_only_the_eventkit_bridge_starts_the_helper(tmp_path: Path) -> None:
     assert [c[0] for c in commands] == ["swiftc", "codesign"]
     assert helper not in [c[0] for c in commands]
     assert asked == [{"op": "request_access"}]
+
+
+def installed(home: Path) -> None:
+    """A first install, without launchd and Reminders."""
+    install.install(home, load=False, access=False, run=lambda _: 0, say=lambda _: None)
+
+
+@pytest.mark.parametrize("failing", ["swiftc", "codesign"])
+def test_a_reinstall_that_cannot_build_leaves_the_service_running(
+    tmp_path: Path, failing: str
+) -> None:
+    installed(tmp_path)
+    commands: list[list[str]] = []
+    said: list[str] = []
+
+    def record(command: list[str]) -> int:
+        commands.append(command)
+        return int(command[0] == failing)
+
+    with pytest.raises(install.Failed):
+        install.install(tmp_path, access=False, run=record, say=said.append)
+    assert not [c for c in commands if c[0] == "launchctl"]
+
+
+def test_a_reinstall_onto_a_taken_port_leaves_the_service_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installed(tmp_path)
+    commands: list[list[str]] = []
+    said: list[str] = []
+    monkeypatch.setattr(install, "port_is_free", lambda port: False)
+
+    def record(command: list[str]) -> int:
+        commands.append(command)
+        return 0
+
+    with pytest.raises(install.Failed, match="belegt"):
+        install.install(tmp_path, 9999, access=False, run=record, say=said.append)
+    assert not [c for c in commands if c[:2] == ["launchctl", "bootout"]]
+
+
+@pytest.mark.parametrize(
+    ("old_starts_again", "says"), [(True, "läuft wieder"), (False, "install.command")]
+)
+def test_a_new_service_that_does_not_start_is_said_and_the_old_one_tried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_starts_again: bool, says: str
+) -> None:
+    installed(tmp_path)
+    said: list[str] = []
+    monkeypatch.setattr(install, "port_is_free", lambda port: True)
+    plist = install.paths(tmp_path)["plist"]
+    before = plist.read_bytes()
+    starts: list[bytes] = []
+
+    def record(command: list[str]) -> int:
+        if command[:2] != ["launchctl", "bootstrap"]:
+            return 0
+        starts.append(plist.read_bytes())
+        return 0 if len(starts) == 2 and old_starts_again else 1
+
+    with pytest.raises(install.Failed, match=says):
+        install.install(tmp_path, 9999, access=False, run=record, say=said.append)
+    assert len(starts) == 2 and starts[1] == before == plist.read_bytes()
+
+
+def test_the_double_click_link_carries_the_secret_of_a_private_file(tmp_path: Path) -> None:
+    installed(tmp_path)
+    where = install.paths(tmp_path)
+    url = plistlib.loads(where["webloc"].read_bytes())["URL"]
+    assert url.startswith("http://127.0.0.1:8747/#")  # the secret, never sent as a path
+    secret = where["data"] / "token"
+    assert secret.stat().st_mode & 0o777 == 0o600
+    assert where["webloc"].stat().st_mode & 0o777 == 0o600
+    assert url == f"http://127.0.0.1:8747/#{secret.read_text()}"
+    assert len(secret.read_text()) == 64
+    installed(tmp_path)  # a second install keeps it, so that open pages still work
+    assert plistlib.loads(where["webloc"].read_bytes())["URL"] == url

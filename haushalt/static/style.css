@@ -306,12 +306,12 @@ h1 {
   background: var(--overdue);
 }
 
-#beyond ul {
+.list ul {
   list-style: none;
   padding: 0;
 }
 
-#beyond .entry {
+.list .entry {
   background: var(--entry);
   color: var(--text);
   border: 0;
@@ -321,16 +321,30 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-#beyond .entry.maintenance {
+.list .entry.maintenance {
   border-color: var(--maintenance);
 }
 
-#beyond .entry.inspection {
+.list .entry.inspection {
   border-color: var(--inspection);
 }
 
-#beyond .entry.cancellation {
+.list .entry.cancellation {
   border-color: var(--cancellation);
+}
+
+.list h2 {
+  font-size: 18px;
+}
+
+.list .entry.overdue {
+  background: var(--overdue);
+  color: #fff;
+}
+
+#locked {
+  margin-top: 60px;
+  text-align: center;
 }
 
 /* ---- panel */
@@ -411,6 +425,10 @@ fieldset input {
 fieldset select {
   width: 62%;
   float: right;
+}
+
+#reopen input {
+  width: auto;
 }
 
 .error,

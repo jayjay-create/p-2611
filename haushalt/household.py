@@ -17,13 +17,25 @@ from haushalt import dates, drafts, plan
 from haushalt.drafts import Cancellation, Draft, Invalid
 from haushalt.ownlist import (
     Complete,
+    Create,
     Delete,
     NoAccess,
     OwnList,
     Result,
     Seen,
 )
-from haushalt.store import Backup, Contract, Data, DataError, Entry, Record, Recurring, Store
+from haushalt.store import (
+    Backup,
+    Contract,
+    CopyHeld,
+    Data,
+    DataError,
+    Entry,
+    Missed,
+    Record,
+    Recurring,
+    Store,
+)
 
 SOON = timedelta(days=14)
 MONTHS = 12
@@ -84,8 +96,10 @@ class Wall:
     empty: bool
     problems: list[Problem]
     last_run: str | None
+    earlier: list[Item]  # overdue since before this month
     months: list[Month]
     beyond: list[Item]
+    done: list[Item]  # contracts with nothing left open, kept in reach
 
 
 @dataclass(frozen=True)
@@ -129,29 +143,50 @@ class Household:
                     today.day if offset == 0 else None,
                 )
             )
+        earlier: list[Item] = []
         beyond: list[Item] = []
-        shown = 0
-        found = [
-            (occurrence, entry)
-            for entry_id, entry in data.entries.items()
-            for occurrence in plan.occurrences(entry_id, entry, today)
-        ]
+        done: list[Item] = []
+        found = []
+        for entry_id, entry in data.entries.items():
+            occurrences = plan.occurrences(entry_id, entry, today)
+            found += [(occurrence, entry) for occurrence in occurrences]
+            if isinstance(entry, Contract) and not entry.ended and not occurrences:
+                done.append(self._done(entry_id, entry, today))
         for occurrence, entry in sorted(found, key=lambda pair: (pair[0].due, pair[1].title)):
             item = self._item(occurrence, entry, today)
             due = occurrence.due
             offset = (due.year - today.year) * 12 + due.month - today.month
-            if offset >= MONTHS:
+            if offset < 0:
+                earlier.append(replace(item, due_text=dates.long(due)))
+            elif offset >= MONTHS:
                 beyond.append(item)
             else:
-                months[max(offset, 0)].items.append(item)
-            shown += 1
+                months[offset].items.append(item)
         broken = any(p.code == "data_unreadable" for p in problems)
         return Wall(
-            empty=not shown and not broken,
+            empty=not (found or done or broken),
             problems=problems,
             last_run=self._last_run.isoformat(timespec="seconds") if self._last_run else None,
+            earlier=earlier,
             months=months,
             beyond=beyond,
+            done=sorted(done, key=lambda item: item.title),
+        )
+
+    def _done(self, entry_id: str, entry: Contract, today: date) -> Item:
+        end = entry.decided[-1] if entry.decided else entry.contract_end
+        deadline = plan.deadline_of(entry, end)
+        return Item(
+            Ref(entry_id, end.isoformat()),
+            entry.kind,
+            entry.title,
+            entry.note,
+            deadline.isoformat(),
+            deadline.day,
+            dates.short(deadline, today),
+            "later",
+            "abgehakt",
+            ["change", "cancel", "delete"],
         )
 
     def entry(self, entry_id: str) -> Draft:
@@ -165,6 +200,7 @@ class Household:
                 entry.notice,
                 entry.renewal,
                 entry.lead_days,
+                ticked=dates.long(entry.decided[-1]) if entry.decided else None,
             )
         cls = drafts.Maintenance if entry.kind == "maintenance" else drafts.Inspection
         return cls(entry.title, entry.note, entry.due, entry.every, entry.mode, entry.lead_days)
@@ -224,7 +260,7 @@ class Household:
                 data.entries[entry_id] = self._changed_contract(old, draft, today)
                 return
             assert isinstance(old, Recurring)
-            new = replace(self._recurring(draft), last_done=old.last_done)
+            new = replace(self._recurring(draft), last_done=old.last_done, ticks=old.ticks)
             if (draft.first_due, draft.every, draft.mode) == (old.due, old.every, old.mode):
                 new.anchor = old.anchor  # an unchanged rhythm keeps counting from its start
             data.entries[entry_id] = new
@@ -278,20 +314,22 @@ class Household:
                 self._run()
             except Exception as error:
                 log.exception("run failed")
-                self._problems = [
-                    Problem("run_failed", f"Der letzte Lauf ist fehlgeschlagen: {error}")
-                ]
+                # Nothing was proved sound, so what was shown before stays.
+                kept = [p for p in self._problems if p.code != "run_failed"]
+                failed = Problem("run_failed", f"Der letzte Lauf ist fehlgeschlagen: {error}")
+                self._problems = [*kept, failed]
 
     def _run(self) -> None:
         try:
             with self._lock:
                 data = self._load()
         except DataError:
-            self._problems = []  # wall() reports it; nothing is touched
-            return
+            return  # wall() reports it; nothing is touched
         problems: list[Problem] = []
+        synced = False
         try:
             self._sync(data, problems)
+            synced = True
         except NoAccess:
             problems.append(
                 Problem(
@@ -303,6 +341,8 @@ class Household:
         except Exception as error:
             log.exception("reminding failed")
             problems.append(_failed(str(error)))
+        if not synced:  # duplicates could not be looked at again
+            problems += [p for p in self._problems if p.code == "duplicate"]
         self._copy(problems)
         self._problems = problems
         self._last_run = self._clock.now()
@@ -341,7 +381,9 @@ class Household:
             rid = result.op.rid
             if not result.ok or data.reminders.get(rid) != planned[rid]:
                 continue
-            if isinstance(result.op, Complete):
+            if isinstance(result.op, Create):
+                data.reminders[rid].missing_since = None
+            elif isinstance(result.op, Complete):
                 data.reminders[rid].state = "settled"
             elif isinstance(result.op, Delete):
                 del data.reminders[rid]
@@ -349,8 +391,30 @@ class Household:
     def _copy(self, problems: list[Problem]) -> None:
         try:
             with self._lock:
-                content = self._store.save(self._load())
-            self._backup.copy(content)
+                data = self._load()
+                content = self._store.save(data)
+            self._backup.copy(content, empty=not data.entries)
+            if not data.entries and self._backup.others():
+                problems.append(
+                    Problem(
+                        "copy_found",
+                        "In iCloud Drive liegt eine Kopie von Daten, hier ist aber noch nichts "
+                        f"eingetragen: {self._backup.folder}. Um sie zu übernehmen: Haushalt "
+                        "beenden, die neueste Datei daraus als data.json nach "
+                        f"{self._store.path.parent} kopieren, Haushalt wieder starten. Die Kopie "
+                        "selbst bleibt, wie sie ist.",
+                    )
+                )
+        except CopyHeld as held:
+            log.warning("copy held: %s", held)
+            problems.append(
+                Problem(
+                    "copy_held",
+                    f"In iCloud Drive liegt eine Datei, die dieses Programm nicht geschrieben hat: "
+                    f"{held}. Sie wird nicht überschrieben, deshalb gibt es gerade keine Kopie. "
+                    "Verschiebe oder benenne sie um; der nächste Lauf kopiert dann wieder.",
+                )
+            )
         except (OSError, DataError) as error:
             log.warning("copy failed: %s", error)
             problems.append(
@@ -370,8 +434,9 @@ class Household:
         if self._backup.exists():
             raise DataError(
                 f"Die Datendatei fehlt ({self._store.path}), in iCloud Drive liegt aber eine "
-                f"Kopie ({self._backup.path}). Kopiere sie an den Platz der Datendatei. Nur wenn "
-                "du neu anfangen willst, entferne die Kopie."
+                f"Kopie ({self._backup.folder}). Kopiere die neueste Datei daraus als data.json "
+                "an den Platz der Datendatei. Nur wenn du neu anfangen willst, entferne die "
+                "Kopien."
             )
         return Data()
 
@@ -415,14 +480,21 @@ class Household:
         new = self._contract(draft, today)
         new.decided = list(old.decided)
         terms = (old.contract_end, old.notice, old.renewal)
-        if terms == (new.contract_end, new.notice, new.renewal):
+        changed = terms != (new.contract_end, new.notice, new.renewal)
+        if changed:
+            # What was missed stays until ticked, unless the new terms move it into the future.
+            new.missed = [
+                m for m in plan.missed_terms(old, today) if plan.deadline_of(new, m.end) < today
+            ]
+        else:
             new.watch_from, new.missed = old.watch_from, list(old.missed)
-            return new
-        # What was missed stays until ticked, unless the new terms move it into the future.
-        new.missed = [
-            m for m in plan.missed_terms(old, today) if plan.deadline_of(new, m.end) < today
-        ]
-        if not plan.occurrences("", new, today):
+        if draft.reopen and new.decided:
+            end = new.decided.pop()  # the latest tick is taken back
+            deadline = plan.deadline_of(new, end)
+            if deadline < today:  # it may lie before the watched days: kept as missed
+                new.missed = [m for m in new.missed if m.end != end] + [Missed(end, deadline)]
+        ticked = new.renewal is None and new.contract_end in new.decided
+        if changed and not ticked and not plan.occurrences("", new, today):
             raise _passed()
         return new
 

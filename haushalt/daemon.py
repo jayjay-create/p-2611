@@ -17,7 +17,7 @@ from haushalt.bridge import Bridge, FakeBridge
 from haushalt.bridge_eventkit import EventKitBridge
 from haushalt.household import Household, SystemClock
 from haushalt.ownlist import OwnList
-from haushalt.store import Backup, Store
+from haushalt.store import Backup, Store, secret
 from haushalt.web import Server
 
 PORT = 8747
@@ -68,14 +68,19 @@ def main(argv: list[str] | None = None) -> None:
         else EventKitBridge(args.data / "reminders-helper")
     )
     household = Household(
-        Store(args.data / "data.json"), OwnList(bridge), Backup(args.icloud), SystemClock()
+        Store(args.data / "data.json"),
+        OwnList(bridge),
+        Backup(args.icloud, args.data),
+        SystemClock(),
     )
     wake = threading.Event()
-    server = Server(household, args.port, wake.set)  # fails here if the port is taken
+    token = secret(args.data / "token")
+    server = Server(household, args.port, wake.set, token)  # fails here if the port is taken
     threading.Thread(
         target=loop, args=(household.run, wake, threading.Event()), daemon=True
     ).start()
-    logging.getLogger("haushalt").info("page at %s/", server.origin)
+    # The secret stays out of the log: the link adds it after "#".
+    logging.getLogger("haushalt").info("page at %s/#<%s>", server.origin, args.data / "token")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

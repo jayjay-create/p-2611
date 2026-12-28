@@ -12,12 +12,22 @@
   <button type="button" id="add">Neuer Eintrag</button>
 </header>
 <div id="problems" role="alert"></div>
+<p id="locked" hidden>Diese Seite öffnest du mit einem Doppelklick auf die Datei
+  <strong>Haushalt</strong> auf deinem Schreibtisch. Fehlt die Datei, starte
+  <strong>install.command</strong> im Programmordner.</p>
 <div id="empty" hidden>
   <p>Noch ist nichts eingetragen.</p>
+  <p>Hattest du schon Einträge auf einem anderen Mac? Warte, bis iCloud Drive den Ordner
+    <strong>haushalt</strong> zeigt, und übernimm die Kopie, wie es die Anleitung (README) sagt.
+    Solange nichts eingetragen ist, wird nichts dorthin kopiert.</p>
   <button type="button" id="add-first">Ersten Eintrag anlegen</button>
 </div>
 <main id="main" hidden>
   <ul id="tiles"></ul>
+  <section id="earlier" class="list" hidden>
+    <h2>Überfällig aus früheren Monaten</h2>
+    <ul></ul>
+  </section>
   <div class="scroll">
     <div id="planner"></div>
   </div>
@@ -28,8 +38,12 @@
     <span class="key soon">dringend (14 Tage oder weniger)</span>
     <span class="key overdue">überfällig</span>
   </p>
-  <section id="beyond" hidden>
+  <section id="beyond" class="list" hidden>
     <h2>Später als in zwölf Monaten</h2>
+    <ul></ul>
+  </section>
+  <section id="done" class="list" hidden>
+    <h2>Abgehakt, ohne weiteren Termin</h2>
     <ul></ul>
   </section>
 </main>
@@ -94,6 +108,9 @@
     <label>Erinnern ab (Tage vorher)
       <input name="lead_days" type="text" inputmode="numeric">
       <span class="error" data-field="lead_days"></span>
+    </label>
+    <label id="reopen" hidden>
+      <input name="reopen" type="checkbox"> <span>Letztes Abhaken zurücknehmen</span>
     </label>
     <p id="preview" aria-live="polite"></p>
     <div class="buttons">

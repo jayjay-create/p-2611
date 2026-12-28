@@ -1,10 +1,13 @@
 """The page and its HTTP interface, on 127.0.0.1 only.
 
-Every request must name the expected `Host` (against DNS rebinding). A write must
-also be JSON, carry the header `X-Haushalt` and come from this page's `Origin`, so that
-no other website open in the browser can write.
+Every request must name the expected `Host` (against DNS rebinding). Everything but the
+page's own files needs the install's secret in `X-Haushalt-Token`, which the double-click
+link carries: another account on this Mac reaches the port, but not that file. A write
+must also be JSON, carry the header `X-Haushalt` and come from this page's `Origin`, so
+that no other website open in the browser can write.
 """
 
+import hmac
 import json
 import logging
 import re
@@ -21,6 +24,7 @@ from haushalt.store import DataError
 
 ADDRESS = "127.0.0.1"
 HEADER = "X-Haushalt"
+TOKEN_HEADER = "X-Haushalt-Token"
 MOST_BYTES = 64 * 1024
 STATIC = Path(__file__).parent / "static"
 FILES = {
@@ -36,8 +40,11 @@ log = logging.getLogger("haushalt")
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, household: Household, port: int, wake: Callable[[], None]) -> None:
+    def __init__(
+        self, household: Household, port: int, wake: Callable[[], None], token: str
+    ) -> None:
         self.household = household
+        self.token = token
         self.wake = wake
         super().__init__((ADDRESS, port), Handler)
         self.host = f"{ADDRESS}:{self.server_address[1]}"
@@ -67,6 +74,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.headers.get_all("Host") != [self.server.host]:
                 return self._error(HTTPStatus.FORBIDDEN, "Unerwarteter Host.")
+            public = method == "GET" and self.path.split("?")[0] in FILES
+            if not public and not self._knows_the_secret():
+                return self._error(HTTPStatus.UNAUTHORIZED, "Ohne den Schlüssel geht es nicht.")
             if method != "GET" and not self._from_the_page():
                 return self._error(HTTPStatus.FORBIDDEN, "Diese Anfrage kommt nicht von der Seite.")
             self._route(method)
@@ -79,6 +89,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             log.exception("request failed")
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Das ist fehlgeschlagen: {error}")
+
+    def _knows_the_secret(self) -> bool:
+        given = (self.headers.get(TOKEN_HEADER) or "").encode()
+        return hmac.compare_digest(given, self.server.token.encode())
 
     def _from_the_page(self) -> bool:
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()

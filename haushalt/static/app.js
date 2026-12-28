@@ -26,8 +26,26 @@ function element(tag, attributes = {}, ...children) {
   return node;
 }
 
+/** The install's secret, which the double-click link carries after "#". */
+function secret() {
+  return location.hash.slice(1);
+}
+
+/** Without the secret the page holds no data and only says how to get it. */
+function lock(locked) {
+  $("#locked").hidden = !locked;
+  $("#add").hidden = locked;
+  if (!locked) return;
+  close();
+  for (const id of ["#tiles", "#planner", "#earlier ul", "#beyond ul", "#done ul", "#problems"]) {
+    $(id).replaceChildren();
+  }
+  $("#main").hidden = true;
+  $("#empty").hidden = true;
+}
+
 async function call(method, path, body) {
-  const headers = {};
+  const headers = { "X-Haushalt-Token": secret() };
   if (method !== "GET") {
     headers["Content-Type"] = "application/json";
     headers["X-Haushalt"] = "1";
@@ -38,6 +56,7 @@ async function call(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const answer = await response.json();
+  if (response.status === 401) lock(true);
   if (!response.ok) throw Object.assign(new Error(answer.message), answer);
   return answer;
 }
@@ -57,18 +76,32 @@ async function refresh() {
   try {
     await wall();
   } catch (error) {
+    if (!$("#locked").hidden) return; // the page says by itself how to open it
     const text =
       error.message === "Failed to fetch" ? "Der Dienst antwortet nicht." : error.message;
     $("#problems").replaceChildren(element("p", {}, text));
   }
 }
 
+/** A list below or above the planner, hidden while it is empty. */
+function listed(id, items) {
+  $(id).hidden = items.length === 0;
+  $(`${id} ul`).replaceChildren(
+    ...items.map((item) => {
+      const button = opener(item, `entry ${item.tone} ${item.kind}`);
+      button.append(element("span", {}, `${item.due_text} ${item.title} – ${item.label}`));
+      return element("li", {}, button);
+    }),
+  );
+}
+
 function render(data) {
+  lock(false);
   $("#problems").replaceChildren(...data.problems.map((p) => element("p", {}, p.text)));
   $("#empty").hidden = !data.empty;
   $("#main").hidden = data.empty;
-  const all = [...data.months.flatMap((month) => month.items), ...data.beyond];
-  $("#tiles").replaceChildren(...all.slice(0, 4).map(tile));
+  const open = [...data.earlier, ...data.months.flatMap((month) => month.items), ...data.beyond];
+  $("#tiles").replaceChildren(...open.slice(0, 4).map(tile));
 
   const head = element("div", { class: "days" });
   for (let day = 1; day <= COLUMNS; day += 1) head.append(element("span", {}, String(day)));
@@ -77,15 +110,10 @@ function render(data) {
     ...data.months.map(monthRow),
   );
 
-  $("#beyond").hidden = data.beyond.length === 0;
-  $("#beyond ul").replaceChildren(
-    ...data.beyond.map((item) => {
-      const button = opener(item, `entry ${item.tone} ${item.kind}`);
-      button.append(element("span", {}, `${item.due_text} ${item.title}`));
-      return element("li", {}, button);
-    }),
-  );
-  notice(all);
+  listed("#earlier", data.earlier);
+  listed("#beyond", data.beyond);
+  listed("#done", data.done);
+  notice([...open, ...data.done]);
 }
 
 function opener(item, classes) {
@@ -165,6 +193,7 @@ function show(item) {
   form.reset();
   clearErrors();
   $("#preview").textContent = "";
+  $("#reopen").hidden = true;
   panel.hidden = false;
   panel.className = item ? `${item.tone} ${item.kind}` : "new";
   $("#about").hidden = !item;
@@ -216,6 +245,8 @@ function fill(draft) {
     field("notice_unit").value = draft.notice.unit;
     field("renewal_n").value = draft.renewal?.n ?? "";
     field("renewal_unit").value = draft.renewal?.unit ?? "months";
+    $("#reopen").hidden = !draft.ticked;
+    $("#reopen span").textContent = `Letztes Abhaken zurücknehmen (Laufzeit bis ${draft.ticked})`;
   } else {
     field("first_due").value = draft.first_due;
     field("every_n").value = draft.every.n;
@@ -264,6 +295,7 @@ function read() {
     draft.contract_end = field("contract_end").value;
     draft.notice = period("notice");
     draft.renewal = field("renewal_n").value.trim() ? period("renewal") : null;
+    draft.reopen = field("reopen").checked;
   } else {
     draft.first_due = field("first_due").value;
     draft.every = period("every");
@@ -337,6 +369,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") close();
 });
 window.addEventListener("focus", refresh);
+window.addEventListener("hashchange", refresh);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });

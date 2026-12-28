@@ -20,6 +20,7 @@ from pathlib import Path
 from haushalt.bridge import Bridge
 from haushalt.bridge_eventkit import EventKitBridge
 from haushalt.daemon import PORT, data_dir, icloud_dir
+from haushalt.store import secret, write_atomically
 
 LABEL = "local.haushalt"
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -103,18 +104,20 @@ def install(
 ) -> None:
     where = paths(home)
     target = f"gui/{os.getuid()}"
+    previous = where["plist"].read_bytes() if where["plist"].exists() else None
+    # Until the old service is stopped, a failure leaves it as it was.
+    untouched = " Der bisher installierte Dienst läuft unverändert weiter." if previous else ""
     where["data"].mkdir(parents=True, exist_ok=True, mode=0o700)
-    if load:
-        run(["launchctl", "bootout", f"{target}/{LABEL}"])  # fails where nothing runs yet
-        for _ in range(50):
-            if port_is_free(port):
-                break
-            time.sleep(0.1)
-        else:
-            raise Failed(f"Der Port {port} ist belegt. Wähle mit --port einen anderen.")
 
     say("Übersetze den Helfer für die Erinnerungen …")
-    build_helper(where["helper"], run)
+    built = where["helper"].with_name(where["helper"].name + ".new")
+    try:
+        build_helper(built, run)
+    except (Failed, OSError) as error:
+        raise Failed(f"{error}{untouched}") from error
+    if built.exists():
+        built.replace(where["helper"])
+    token = secret(where["data"] / "token")
     if access:
         say("Bitte den Zugriff auf Erinnerungen erlauben, wenn macOS fragt …")
         answer = bridge(where["helper"]).call({"op": "request_access"})
@@ -124,13 +127,59 @@ def install(
                 "unter „Datenschutz & Sicherheit“ → „Erinnerungen“."
             )
 
+    taken = f"Der Port {port} ist belegt. Wähle mit --port einen anderen."
+    if load and port != _port_of(previous) and not port_is_free(port):
+        raise Failed(taken + untouched)
     where["plist"].parent.mkdir(parents=True, exist_ok=True)
-    where["plist"].write_bytes(plistlib.dumps(agent(home, port, python)))
-    where["webloc"].parent.mkdir(parents=True, exist_ok=True)
-    where["webloc"].write_bytes(plistlib.dumps({"URL": f"http://127.0.0.1:{port}/"}))
-    if load and run(["launchctl", "bootstrap", target, str(where["plist"])]) != 0:
-        raise Failed("Der Hintergrunddienst ließ sich nicht starten.")
+    if load:
+        run(["launchctl", "bootout", f"{target}/{LABEL}"])  # fails where nothing runs yet
+    try:
+        if load:
+            for _ in range(50):
+                if port_is_free(port):
+                    break
+                time.sleep(0.1)
+            else:
+                raise Failed(taken)
+        where["plist"].write_bytes(plistlib.dumps(agent(home, port, python)))
+        if load and run(["launchctl", "bootstrap", target, str(where["plist"])]) != 0:
+            raise Failed("Der neue Hintergrunddienst ließ sich nicht starten.")
+    except (Failed, OSError) as error:
+        raise Failed(f"{error} {_back(where['plist'], previous, target, run)}") from error
+    link = {"URL": f"http://127.0.0.1:{port}/#{token}"}
+    try:
+        where["webloc"].parent.mkdir(parents=True, exist_ok=True)
+        write_atomically(where["webloc"], plistlib.dumps(link))  # readable by its owner alone
+    except OSError as error:
+        raise Failed(
+            "Der Dienst läuft, aber die Datei auf dem Schreibtisch ließ sich nicht anlegen. "
+            f"Starte install.command noch einmal und erlaube den Zugriff. ({error})"
+        ) from error
     say(f"Fertig. Doppelklick auf {where['webloc']} öffnet den Wandplan.")
+
+
+def _port_of(plist: bytes | None) -> int | None:
+    if plist is None:
+        return None
+    try:
+        arguments = plistlib.loads(plist)["ProgramArguments"]
+        return int(arguments[arguments.index("--port") + 1])
+    except plistlib.InvalidFileException, KeyError, ValueError, IndexError:
+        return None
+
+
+def _back(plist: Path, previous: bytes | None, target: str, run: Runner) -> str:
+    """Starts the service as it was installed before, and says how things stand."""
+    stopped = (
+        "Haushalt läuft jetzt nicht. Ist die Ursache behoben, starte ihn mit einem "
+        "Doppelklick auf install.command (im Terminal: ./install.command)."
+    )
+    if previous is None:
+        return stopped
+    plist.write_bytes(previous)
+    if run(["launchctl", "bootstrap", target, str(plist)]) != 0:
+        return stopped
+    return "Der bisher installierte Dienst läuft wieder."
 
 
 def remove(
