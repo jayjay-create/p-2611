@@ -16,6 +16,8 @@ class EventKitBridge:
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         try:
+            # The command is the helper's own path, fixed at start, and there is no shell.
+            # nosemgrep: python.django.security.injection.command.subprocess-injection.subprocess-injection  # noqa: E501
             done = subprocess.run(
                 [str(self.helper)],
                 input=json.dumps(request).encode("utf-8"),
