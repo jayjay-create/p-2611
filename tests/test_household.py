@@ -323,9 +323,21 @@ def test_ticking_in_both_places_counts_once(world: World) -> None:
     world.fake.tick_item(reminder, date(2027, 1, 4))
     ref = world.item("X").ref
     world.home.tick(ref)
-    world.home.tick(ref)
+    world.at("2027-01-05")
+    world.home.tick(ref)  # a second click on a stale page, a day later
     world.run("2027-01-25")
     world.run()
+    assert world.dues("X") == ["2027-02-04"]
+
+
+def test_a_stale_click_after_the_iphone_tick_counts_nothing(world: World) -> None:
+    world.home.add(maintenance("X", "2027-01-08", every=(1, "months")))
+    world.run()
+    ref = world.item("X").ref
+    world.fake.tick_item(world.reminder("X")["id"], date(2027, 1, 4))
+    world.run()
+    world.at("2027-01-06")
+    world.home.tick(ref)
     assert world.dues("X") == ["2027-02-04"]
 
 
