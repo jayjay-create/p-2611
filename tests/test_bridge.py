@@ -63,17 +63,25 @@ class Foreign:
 
 
 class Flaky:
-    """The bridge of a process that now and then dies at a write."""
+    """The bridge of a process that now and then dies at a write. It notes each write
+    aimed at a foreign item: asking is wrong already, whatever the other side answers."""
 
-    def __init__(self, world: World, chance: random.Random) -> None:
+    def __init__(
+        self, world: World, chance: random.Random, foreign: Foreign, aimed: list[Any]
+    ) -> None:
         self.world = world
         self.chance = chance
+        self.foreign = foreign
+        self.aimed = aimed
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
-        if request["op"] in ("save", "remove") and self.chance.random() < 0.1:
-            if self.chance.random() < 0.5:
-                self.world.fake.call(request)
-            raise Crash
+        if request["op"] in ("save", "remove"):
+            if request["item"] in self.foreign.ids:
+                self.aimed.append(request)
+            if self.chance.random() < 0.1:
+                if self.chance.random() < 0.5:
+                    self.world.fake.call(request)
+                raise Crash
         return self.world.fake.call(request)
 
 
@@ -86,14 +94,19 @@ def test_no_sequence_touches_a_foreign_reminder(tmp_path: Path, seed: int) -> No
     chance = random.Random(seed)
     world = World(tmp_path)
     foreign = Foreign(world)
-    world.restart(Flaky(world, chance))
+    aimed: list[Any] = []
+
+    def restart() -> None:
+        world.restart(Flaky(world, chance, foreign, aimed))
+
+    restart()
     drafts: list[Callable[..., Draft]] = [maintenance, inspection, cancellation]
 
     def run() -> None:
         try:
             world.run()
         except Crash:
-            world.restart(Flaky(world, chance))
+            restart()
 
     while not (world.data.exists() and json.loads(world.data.read_bytes())["list"]["id"]):
         run()
@@ -162,6 +175,7 @@ def test_no_sequence_touches_a_foreign_reminder(tmp_path: Path, seed: int) -> No
             step()
         world.fake.set_access(world.fake.call({"op": "request_access"})["ok"])
         assert foreign.snapshot() == before
+        assert aimed == []
 
 
 def test_a_list_is_never_adopted_and_a_lost_one_is_replaced(world: World) -> None:
