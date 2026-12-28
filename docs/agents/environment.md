@@ -26,12 +26,16 @@ On the real data, with real Apple Reminders:
     ./install.command     # build the helper, ask for access, start at login
     ./stop.command        # stop it; the data stays
 
+The page needs the install's secret, which the double-click link carries after `#`
+(`~/Desktop/Haushalt.webloc`). Without it the page only says how to open it.
+
 To try it without touching anything of the person's (stand-in instead of Reminders,
 every path in a temporary directory):
 
     t=$(mktemp -d) && mkdir "$t/icloud"
     python3.14 -m haushalt.daemon --port 8793 --data "$t/data" --icloud "$t/icloud" \
         --fake-bridge "$t/reminders.json"
+    open "http://127.0.0.1:8793/#$(cat "$t/data/token")"   # in a second terminal
 
 Without `--fake-bridge` the daemon works on real Reminders. To try the install script
 alone: `./install.command --home "$t" --no-load --no-access`.
@@ -62,6 +66,10 @@ No run costs money.
 - After a pull: `uv sync` and `npm ci`.
 
 ## Stored data
+
+Beside `data.json` the data directory holds `token` (the secret, mode 0600), `install-id`
+(names this install's copy, `iCloud Drive/haushalt/data-<id>.json`) and `copied` (what was
+last written there; a copy that differs from it is not written over).
 
 `~/Library/Application Support/haushalt/data.json`, with `"schema": 1`. A file of another
 schema, or one that cannot be read, is reported and left as it is. A change of the stored

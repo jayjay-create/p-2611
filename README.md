@@ -32,7 +32,10 @@ Either way:
   also ask whether Terminal may use the desktop (**Schreibtisch**). Allow that too.
 - When the text says `Fertig.`, you can close the window.
 - On the desktop there is now a file **Haushalt**. Double-click it: your browser opens the
-  wall planner.
+  wall planner. The file holds a key that only your account on this Mac can read, so open
+  the planner with it. Typing the address into the browser shows only how to open it.
+- If starting fails, the text says why, and whether the tool that was running before still
+  runs.
 
 From now on the tool starts by itself each time you log in. Do not move or rename the
 program folder; if you do, start `install.command` once more.
@@ -68,10 +71,14 @@ file from the desktop. Your data stays. To start again, use `install.command`.
   term.
 - **Cancelled a contract:** click it, then **Gekündigt**. It leaves the planner for good.
 - **Change or delete:** click the entry, change the fields and **Speichern**, or
-  **Löschen**. Deleting also removes that entry's reminders. A tick cannot be taken back;
-  set the date again instead.
+  **Löschen**. Deleting also removes that entry's reminders.
+- **Ticked by mistake:** for maintenance and inspections, click the entry and set the date
+  back. For a contract, click it, tick **Letztes Abhaken zurücknehmen** and click
+  **Speichern**. A contract that does not renew and is ticked off stands below the planner
+  under **Abgehakt, ohne weiteren Termin**.
 - **Colours:** red is overdue, yellow is due in 14 days or less. **Frist verpasst** means a
-  cancellation deadline has passed; it stays until you tick it off.
+  cancellation deadline has passed; it stays until you tick it off. What has been overdue
+  since before this month stands above the planner, with its date.
 - **Once a month** a reminder "Haushalt läuft" tells you the tool is running and what comes
   next. If it stops coming, open the planner; if the browser shows an error, start
   `install.command` again.
@@ -89,11 +96,47 @@ file from the desktop. Your data stays. To start again, use `install.command`.
   see it: in the Finder, **Gehe zu** (Go), **Gehe zum Ordner …** (Go to Folder), paste that
   path, press **Return**. GitHub does **not** hold your data.
 - **A copy of your data** is made after every change in **iCloud Drive**, folder
-  `haushalt`. It is one copy of the latest state, not a history.
+  `haushalt`, once there is something entered. It is a file like `data-1a2b3c4d.json`; each
+  installation writes its own and never writes over another's. It holds the latest state,
+  not a history.
 
-To move your data back, for instance on a new Mac: before you start the tool, wait until
-iCloud Drive shows the folder `haushalt`, then copy its `data.json` to
-`~/Library/Application Support/haushalt/`.
+### Moving your data back, for instance to a new Mac
+
+First wait until iCloud Drive shows the folder `haushalt` with your file. If the tool is
+already running here, end it first (`stop.command`).
+
+With the mouse:
+
+1. In the **Finder**, click **Gehe zu** (Go), then **Gehe zum Ordner …** (Go to Folder),
+   type `~/Library/Application Support` and press **Return**.
+2. If there is no folder `haushalt`, click **Ablage** (File), **Neuer Ordner** (New
+   Folder), type `haushalt` and press **Return**.
+3. Open the folder `haushalt`. If it holds a file `data.json`, drag it to the **Papierkorb**
+   (Trash) in the Dock.
+4. Click **Gehe zu** (Go), then **iCloud Drive**, and open the folder `haushalt`. If there
+   are several files, click **Darstellung** (View), **als Liste** (as List), and take the
+   one with the latest **Änderungsdatum** (Date Modified).
+5. Click that file once, then **Bearbeiten** (Edit), **Kopieren** (Copy).
+6. Go to the folder of step 1 again, open `haushalt`, then click **Bearbeiten** (Edit),
+   **Einsetzen** (Paste).
+7. Click the pasted file once, press **Return**, type `data.json` and press **Return**.
+8. Double-click `install.command` in the program folder.
+
+In the terminal:
+
+    ~/p-2611/stop.command
+    mkdir -p ~/Library/Application\ Support/haushalt
+    cd ~/Library/Mobile\ Documents/com~apple~CloudDocs/haushalt
+    ls -t
+
+The first name `ls -t` shows is the latest file. Copy it, with its name in place of
+`data-1a2b3c4d.json`, and start the tool:
+
+    cp data-1a2b3c4d.json ~/Library/Application\ Support/haushalt/data.json
+    ~/p-2611/install.command
+
+On a new Mac the tool may make a new list **Haushalt** in Erinnerungen. You can delete the
+old one there by hand.
 
 ### Changing the program
 
