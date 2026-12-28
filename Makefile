@@ -23,14 +23,59 @@ check:
 .PHONY: test-one
 
 test-one:
-	@echo "test-one: the check class unit is not set up yet"; exit 1
+	@test -n "$(NAME)" || { echo "test-one: give NAME=<test name>"; exit 1; }
+	uv run pytest -x -k "$(NAME)"
 
 .PHONY: fmt-write
 
 fmt-write:
-	@echo "fmt-write: the check class format is not set up yet"; exit 1
+	uv run ruff format .
+	node_modules/.bin/biome format --write
 
 .PHONY: services-up
 
 services-up:
 	@echo "services-up: no service has to run"
+
+.PHONY: fmt fmt-file lint lint-file types test-file test-unit test-integration test-e2e scan-secrets scan-deps scan-code
+
+fmt:
+	uv run ruff format --check .
+	node_modules/.bin/biome format
+
+fmt-file:
+	@test -n "$(FILE)" || { echo "fmt-file: give FILE=<path>"; exit 1; }
+	@case "$(FILE)" in *.py) uv run ruff format --check "$(FILE)" ;; *) node_modules/.bin/biome format "$(FILE)" ;; esac
+
+lint:
+	uv run ruff check .
+	node_modules/.bin/biome lint
+
+lint-file:
+	@test -n "$(FILE)" || { echo "lint-file: give FILE=<path>"; exit 1; }
+	@case "$(FILE)" in *.py) uv run ruff check "$(FILE)" ;; *) node_modules/.bin/biome lint "$(FILE)" ;; esac
+
+types:
+	uv run mypy
+
+test-file:
+	@test -n "$(FILE)" || { echo "test-file: give FILE=<path>"; exit 1; }
+	uv run pytest -x "$(FILE)"
+
+test-unit:
+	uv run pytest tests/test_household.py
+
+test-integration:
+	uv run pytest tests/test_bridge.py tests/test_web.py tests/test_helper_mac.py
+
+test-e2e:
+	uv run pytest -x tests/test_page.py
+
+scan-secrets:
+	gitleaks git --no-banner
+
+scan-deps:
+	osv-scanner scan source -r .
+
+scan-code:
+	uv run semgrep scan --config p/python --config p/javascript --metrics=off --error haushalt

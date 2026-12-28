@@ -10,6 +10,8 @@ How this project runs on a developer's machine.
 - `swiftc` (Command Line Tools), to build `helper/reminders.swift`.
 - uv for the development tools (`uv sync`), Node with npm for Biome (`npm ci`).
 - Chromium for the page tests (`uv run playwright install chromium`).
+- gitleaks and osv-scanner on the PATH for the checks. `make check` runs every blocking
+  one.
 
 ## Processes and ports
 
